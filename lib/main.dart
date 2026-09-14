@@ -39,7 +39,16 @@ class MyHomePage extends StatefulWidget {
   // always marked "final".
 
   final String title;
-  const MyHomePage({super.key, this.title = 'Todo & Pomodoro App'});
+
+  /// Firestore instance to read and write tasks. Defaults to the app-wide
+  /// instance; tests can pass a fake.
+  final FirebaseFirestore? firestore;
+
+  const MyHomePage({
+    super.key,
+    this.title = 'Todo & Pomodoro App',
+    this.firestore,
+  });
 
   @override
   State<MyHomePage> createState() => _MyHomePageState();
@@ -50,27 +59,22 @@ class _MyHomePageState extends State<MyHomePage> {
   final TextEditingController _dateController = TextEditingController();
   DateTime? _selectedDate;
 
+  late final FirebaseFirestore _firestore =
+      widget.firestore ?? FirebaseFirestore.instance;
+
+  CollectionReference<Map<String, dynamic>> get _tasks =>
+      _firestore.collection('tasks');
+
   // Pomodoro Timer
-  final int _pomodoroDuration = 25 * 60; // 25 minutes
-  final int _shortBreakDuration = 5 * 60; // 5 minutes
-  final int _longBreakDuration = 15 * 60; // 15 minutes
-  int _currentTime = 25 * 60;
+  static const int _pomodoroDuration = 25 * 60; // 25 minutes
+  static const int _shortBreakDuration = 5 * 60; // 5 minutes
+  static const int _longBreakDuration = 15 * 60; // 15 minutes
+  static const int _pomodorosPerLongBreak = 4;
+  int _currentTime = _pomodoroDuration;
+  int _completedPomodoros = 0;
   bool _isRunning = false;
   bool _isBreak = false;
   Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    initFirebase();
-  }
-
-  initFirebase() async {
-    // Suggested code may be subject to a license. Learn more: ~LicenseLog:1688008008.
-    await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform,
-    );
-  }
 
   @override
   void dispose() {
@@ -80,19 +84,21 @@ class _MyHomePageState extends State<MyHomePage> {
     super.dispose();
   }
 
-  void _addTask() async {
-    if (_taskController.text.isNotEmpty && _selectedDate != null) {
-      await FirebaseFirestore.instance.collection('tasks').add({
-        'task': _taskController.text,
-        'deadline': Timestamp.fromDate(_selectedDate!),
-        'completed': false,
-        'timestamp': Timestamp.now(),
-      });
-      _taskController.clear();
-      _dateController.clear();
-      _selectedDate = null;
-      Navigator.of(context).pop();
-    }
+  Future<void> _addTask(BuildContext dialogContext) async {
+    if (_taskController.text.isEmpty || _selectedDate == null) return;
+    // Capture the navigator before the async gap so we never touch a
+    // BuildContext after awaiting.
+    final navigator = Navigator.of(dialogContext);
+    await _tasks.add({
+      'task': _taskController.text,
+      'deadline': Timestamp.fromDate(_selectedDate!),
+      'completed': false,
+      'timestamp': Timestamp.now(),
+    });
+    _taskController.clear();
+    _dateController.clear();
+    _selectedDate = null;
+    navigator.pop();
   }
 
   Future<void> _selectDate(BuildContext context) async {
@@ -127,8 +133,17 @@ class _MyHomePageState extends State<MyHomePage> {
           } else {
             _timer?.cancel();
             _isRunning = false;
-            _isBreak = !_isBreak;
-            _currentTime = _isBreak ? _shortBreakDuration : _pomodoroDuration;
+            if (_isBreak) {
+              _isBreak = false;
+              _currentTime = _pomodoroDuration;
+            } else {
+              _isBreak = true;
+              _completedPomodoros++;
+              final isLongBreak =
+                  _completedPomodoros % _pomodorosPerLongBreak == 0;
+              _currentTime =
+                  isLongBreak ? _longBreakDuration : _shortBreakDuration;
+            }
             // You can add notification triggers here for timer completion
           }
         });
@@ -151,6 +166,7 @@ class _MyHomePageState extends State<MyHomePage> {
     setState(() {
       _isRunning = false;
       _isBreak = false;
+      _completedPomodoros = 0;
       _currentTime = _pomodoroDuration;
     });
   }
@@ -202,11 +218,7 @@ class _MyHomePageState extends State<MyHomePage> {
           ),
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
-              stream:
-                  FirebaseFirestore.instance
-                      .collection('tasks')
-                      .orderBy('timestamp', descending: true)
-                      .snapshots(),
+              stream: _tasks.orderBy('timestamp', descending: true).snapshots(),
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
                   return Center(child: Text('Error: ${snapshot.error}'));
@@ -242,13 +254,15 @@ class _MyHomePageState extends State<MyHomePage> {
                         child: const Icon(Icons.delete, color: Colors.white),
                       ),
                       child: ListTile(
+                        onTap: () {
+                          _toggleTaskCompletion(task);
+                        },
                         title: Text(
                           task['task'],
                           style: TextStyle(
-                            decoration:
-                                task['completed']
-                                    ? TextDecoration.lineThrough
-                                    : null,
+                            decoration: task['completed']
+                                ? TextDecoration.lineThrough
+                                : null,
                           ),
                         ),
                         subtitle: Text(
@@ -312,7 +326,10 @@ class _MyHomePageState extends State<MyHomePage> {
               },
               child: const Text('Cancel'),
             ),
-            ElevatedButton(onPressed: _addTask, child: const Text('Add')),
+            ElevatedButton(
+              onPressed: () => _addTask(context),
+              child: const Text('Add'),
+            ),
           ],
         );
       },
