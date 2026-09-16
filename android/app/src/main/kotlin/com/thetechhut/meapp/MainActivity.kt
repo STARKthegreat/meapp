@@ -1,4 +1,4 @@
-package com.example.meapp
+package com.thetechhut.meapp
 
 import io.flutter.embedding.android.FlutterActivity
 
