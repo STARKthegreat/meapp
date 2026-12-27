@@ -1,8 +1,11 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'auth_gate.dart';
 import 'firebase_options.dart'; // Make sure this file exists and is correctly configured
 
 void main() async {
@@ -23,7 +26,10 @@ class MyApp extends StatelessWidget {
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
       ),
-      home: const MyHomePage(),
+      home: AuthGate(
+        auth: FirebaseAuth.instance,
+        firestore: FirebaseFirestore.instance,
+      ),
     );
   }
 }
@@ -40,14 +46,18 @@ class MyHomePage extends StatefulWidget {
 
   final String title;
 
-  /// Firestore instance to read and write tasks. Defaults to the app-wide
-  /// instance; tests can pass a fake.
-  final FirebaseFirestore? firestore;
+  final FirebaseFirestore firestore;
+
+  /// The signed-in user whose tasks are shown.
+  final String userId;
+  final VoidCallback onSignOut;
 
   const MyHomePage({
     super.key,
     this.title = 'Todo & Pomodoro App',
-    this.firestore,
+    required this.firestore,
+    required this.userId,
+    required this.onSignOut,
   });
 
   @override
@@ -59,11 +69,17 @@ class _MyHomePageState extends State<MyHomePage> {
   final TextEditingController _dateController = TextEditingController();
   DateTime? _selectedDate;
 
-  late final FirebaseFirestore _firestore =
-      widget.firestore ?? FirebaseFirestore.instance;
+  // Must match the path protected by firestore.rules.
+  late final CollectionReference<Map<String, dynamic>> _tasks = widget.firestore
+      .collection('users')
+      .doc(widget.userId)
+      .collection('tasks');
 
-  CollectionReference<Map<String, dynamic>> get _tasks =>
-      _firestore.collection('tasks');
+  // Created once: the timer rebuilds this widget every second, and a new
+  // stream each time would resubscribe to Firestore.
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _taskStream = _tasks
+      .orderBy('timestamp', descending: true)
+      .snapshots();
 
   // Pomodoro Timer
   static const int _pomodoroDuration = 25 * 60; // 25 minutes
@@ -141,8 +157,9 @@ class _MyHomePageState extends State<MyHomePage> {
               _completedPomodoros++;
               final isLongBreak =
                   _completedPomodoros % _pomodorosPerLongBreak == 0;
-              _currentTime =
-                  isLongBreak ? _longBreakDuration : _shortBreakDuration;
+              _currentTime = isLongBreak
+                  ? _longBreakDuration
+                  : _shortBreakDuration;
             }
             // You can add notification triggers here for timer completion
           }
@@ -183,6 +200,13 @@ class _MyHomePageState extends State<MyHomePage> {
       appBar: AppBar(
         backgroundColor: Theme.of(context).colorScheme.inversePrimary,
         title: Text(widget.title),
+        actions: [
+          IconButton(
+            onPressed: widget.onSignOut,
+            tooltip: 'Sign out',
+            icon: const Icon(Icons.logout),
+          ),
+        ],
       ),
       body: Column(
         children: [
@@ -218,7 +242,7 @@ class _MyHomePageState extends State<MyHomePage> {
           ),
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
-              stream: _tasks.orderBy('timestamp', descending: true).snapshots(),
+              stream: _taskStream,
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
                   return Center(child: Text('Error: ${snapshot.error}'));

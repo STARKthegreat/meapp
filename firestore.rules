@@ -1,0 +1,25 @@
+rules_version = '2';
+
+// Anything not matched here is denied, including the old shared /tasks.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/tasks/{taskId} {
+      function isOwner() {
+        return request.auth != null && request.auth.uid == userId;
+      }
+
+      function isValidTask() {
+        let data = request.resource.data;
+        return data.keys().hasOnly(['task', 'deadline', 'completed', 'timestamp'])
+          && data.task is string
+          && data.task.size() > 0
+          && data.deadline is timestamp
+          && data.completed is bool
+          && data.timestamp is timestamp;
+      }
+
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner() && isValidTask();
+    }
+  }
+}

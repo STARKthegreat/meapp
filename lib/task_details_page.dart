@@ -1,5 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class TaskDetails extends StatelessWidget {
   final QueryDocumentSnapshot taskRef;
@@ -8,9 +8,7 @@ class TaskDetails extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text(taskRef['task']),
-      ),
+      appBar: AppBar(title: Text(taskRef['task'])),
       body: const Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,

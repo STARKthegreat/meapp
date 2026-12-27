@@ -1,13 +1,20 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'package:meapp/main.dart';
 
 Widget _buildApp(FirebaseFirestore firestore) {
-  return MaterialApp(home: MyHomePage(firestore: firestore));
+  return MaterialApp(
+    home: MyHomePage(firestore: firestore, userId: 'alice', onSignOut: () {}),
+  );
 }
+
+CollectionReference<Map<String, dynamic>> _tasksOf(
+  FirebaseFirestore firestore,
+  String userId,
+) => firestore.collection('users').doc(userId).collection('tasks');
 
 void main() {
   late FakeFirebaseFirestore firestore;
@@ -30,7 +37,7 @@ void main() {
   });
 
   testWidgets('lists tasks stored in Firestore', (tester) async {
-    await firestore.collection('tasks').add({
+    await _tasksOf(firestore, 'alice').add({
       'task': 'Write the review',
       'deadline': Timestamp.fromDate(DateTime(2026, 9, 30)),
       'completed': false,
@@ -46,7 +53,7 @@ void main() {
   });
 
   testWidgets('tapping a task toggles its completed flag', (tester) async {
-    final doc = await firestore.collection('tasks').add({
+    final doc = await _tasksOf(firestore, 'alice').add({
       'task': 'Buy milk',
       'deadline': Timestamp.fromDate(DateTime(2026, 9, 30)),
       'completed': false,
@@ -85,7 +92,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Add New Task'), findsNothing);
-    final tasks = await firestore.collection('tasks').get();
+    final tasks = await _tasksOf(firestore, 'alice').get();
     expect(tasks.docs, hasLength(1));
     expect(tasks.docs.single['task'], 'Call mum');
     expect(tasks.docs.single['completed'], isFalse);
