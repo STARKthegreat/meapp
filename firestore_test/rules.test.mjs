@@ -84,3 +84,82 @@ test('malformed tasks are rejected', async () => {
     assert.equal(await status('PATCH', 'users/alice/tasks/bad', { uid: 'alice', fields }), 403);
   }
 });
+
+const str = (stringValue) => ({ stringValue });
+const int = (integerValue) => ({ integerValue });
+const yes = { booleanValue: true };
+const now = { timestampValue: '2026-12-30T00:00:00Z' };
+
+const habitData = {
+  'days/2026-12-30': {
+    valid: [{ journal: yes }, { journal: yes, focus: yes, task: yes }],
+    invalid: [{}, { journal: { booleanValue: false } }, { focus: int(1) }, { xp: yes }],
+  },
+  'journal/2026-12-30': {
+    valid: [
+      { date: str('2026-12-30'), about: str('Good day') },
+      { date: str('2026-12-30'), about: str(''), highlights: str('a'), quote: str('b'),
+        conviction: str('c'), action: str('d'), achievements: str('e') },
+    ],
+    invalid: [
+      { about: str('No date') },
+      { date: str('2026-12-29'), about: str('Wrong date') },
+      { date: str('2026-12-30'), about: int(1) },
+      { date: str('2026-12-30'), about: str('x'.repeat(20001)) },
+      { date: str('2026-12-30'), extra: str('x') },
+    ],
+  },
+  'messages/m1': {
+    valid: [{ text: str('Remember why'), createdAt: now }],
+    invalid: [
+      { text: str(''), createdAt: now },
+      { text: str('x'.repeat(1001)), createdAt: now },
+      { text: str('No time') },
+      { text: str('Extra'), createdAt: now, extra: yes },
+    ],
+  },
+  'settings/reminder': {
+    valid: [{ hour: int(0), minute: int(0) }, { hour: int(23), minute: int(59) }],
+    invalid: [{ hour: int(24), minute: int(0) }, { hour: int(7), minute: int(60) }, { hour: int(7) }],
+  },
+};
+
+for (const [doc, { valid, invalid }] of Object.entries(habitData)) {
+  const path = `users/alice/${doc}`;
+
+  test(`${doc}: the owner can save valid data only`, async () => {
+    for (const fields of valid) {
+      assert.equal(await status('PATCH', path, { uid: 'alice', fields }), 200);
+      assert.equal(await status('GET', path, { uid: 'alice' }), 200);
+    }
+    for (const fields of invalid) {
+      assert.equal(
+        await status('PATCH', path, { uid: 'alice', fields }), 403, JSON.stringify(fields).slice(0, 200));
+    }
+  });
+
+  test(`${doc}: nobody else can read or change it`, async () => {
+    assert.equal(await status('PATCH', path, { admin: true, fields: valid[0] }), 200);
+    for (const auth of [{ uid: 'bob' }, {}]) {
+      assert.equal(await status('GET', path, auth), 403);
+      assert.equal(await status('GET', path.slice(0, path.lastIndexOf('/')), auth), 403);
+      assert.equal(await status('PATCH', path, { ...auth, fields: valid[0] }), 403);
+      assert.equal(await status('DELETE', path, auth), 403);
+    }
+  });
+}
+
+test('days and journal entries must be named after a date', async () => {
+  const uid = 'alice';
+  assert.equal(await status('PATCH', 'users/alice/days/today', { uid, fields: { task: yes } }), 403);
+  assert.equal(
+    await status('PATCH', 'users/alice/journal/today', { uid, fields: { date: str('today') } }), 403);
+});
+
+test('win days cannot be deleted, but journal entries and messages can', async () => {
+  const uid = 'alice';
+  assert.equal(await status('DELETE', 'users/alice/days/2026-12-30', { uid }), 403);
+  assert.equal(await status('DELETE', 'users/alice/journal/2026-12-30', { uid }), 200);
+  assert.equal(await status('DELETE', 'users/alice/messages/m1', { uid }), 200);
+  assert.equal(await status('DELETE', 'users/alice/settings/reminder', { uid }), 200);
+});

@@ -8,17 +8,28 @@ import 'package:mock_exceptions/mock_exceptions.dart';
 
 import 'package:meapp/auth_gate.dart';
 
+import 'fake_reminders.dart';
+
 void main() {
   late FakeFirebaseFirestore firestore;
+  late FakeReminders reminders;
 
-  setUp(() => firestore = FakeFirebaseFirestore());
+  setUp(() {
+    firestore = FakeFirebaseFirestore();
+    reminders = FakeReminders();
+  });
 
   Future<void> pumpGate(WidgetTester tester, MockFirebaseAuth auth) async {
     await tester.pumpWidget(
       MaterialApp(
-        home: AuthGate(auth: auth, firestore: firestore),
+        home: AuthGate(auth: auth, firestore: firestore, reminders: reminders),
       ),
     );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> openFocus(WidgetTester tester) async {
+    await tester.tap(find.text('Focus'));
     await tester.pumpAndSettle();
   }
 
@@ -50,6 +61,7 @@ void main() {
     await enterCredentials(tester);
     await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
     await tester.pumpAndSettle();
+    await openFocus(tester);
 
     expect(find.text('Alice task'), findsOneWidget);
     expect(find.text('Bob task'), findsNothing);
@@ -61,12 +73,16 @@ void main() {
       tester,
       MockFirebaseAuth(signedIn: true, mockUser: MockUser(uid: 'alice')),
     );
-    expect(find.text('Alice task'), findsOneWidget);
+    expect(find.text('0-day streak'), findsOneWidget);
+    reminders.scheduled = [
+      (when: DateTime(2027), title: 'Private', body: 'Alice only'),
+    ];
 
     await tester.tap(find.byTooltip('Sign out'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Alice task'), findsNothing);
+    expect(reminders.scheduled, isEmpty);
+    expect(find.text('0-day streak'), findsNothing);
     expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
   });
 
@@ -81,6 +97,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(auth.currentUser?.email, 'alice@example.com');
+    await openFocus(tester);
     expect(find.text('No tasks yet!'), findsOneWidget);
   });
 

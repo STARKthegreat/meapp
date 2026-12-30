@@ -4,10 +4,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:meapp/main.dart';
+import 'package:meapp/streak.dart';
 
-Widget _buildApp(FirebaseFirestore firestore) {
+Widget _buildApp(FirebaseFirestore firestore, {List<Win>? wins}) {
   return MaterialApp(
-    home: MyHomePage(firestore: firestore, userId: 'alice', onSignOut: () {}),
+    home: MyHomePage(
+      firestore: firestore,
+      userId: 'alice',
+      onWin: (win, _) => wins?.add(win),
+    ),
   );
 }
 
@@ -29,7 +34,7 @@ void main() {
     await tester.pumpWidget(_buildApp(firestore));
     await tester.pumpAndSettle();
 
-    expect(find.text('Todo & Pomodoro App'), findsOneWidget);
+    expect(find.text('Focus'), findsOneWidget);
     expect(find.text('25:00'), findsOneWidget);
     expect(find.text('Start'), findsOneWidget);
     expect(find.text('Reset'), findsOneWidget);
@@ -60,7 +65,8 @@ void main() {
       'timestamp': Timestamp.now(),
     });
 
-    await tester.pumpWidget(_buildApp(firestore));
+    final wins = <Win>[];
+    await tester.pumpWidget(_buildApp(firestore, wins: wins));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Buy milk'));
@@ -68,6 +74,13 @@ void main() {
 
     final snapshot = await doc.get();
     expect(snapshot['completed'], isTrue);
+    expect(wins, [Win.task]);
+
+    // Unticking is not a win.
+    await tester.tap(find.text('Buy milk'));
+    await tester.pumpAndSettle();
+    expect((await doc.get())['completed'], isFalse);
+    expect(wins, [Win.task]);
   });
 
   testWidgets('adding a task through the dialog writes to Firestore', (
@@ -120,6 +133,24 @@ void main() {
     // Nothing should change while paused.
     await tester.pump(const Duration(seconds: 5));
     expect(find.text('24:00'), findsOneWidget);
+  });
+
+  testWidgets('a finished focus session is a win, a finished break is not', (
+    tester,
+  ) async {
+    final wins = <Win>[];
+    await tester.pumpWidget(_buildApp(firestore, wins: wins));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Start'));
+    await tester.pump(const Duration(minutes: 25));
+    expect(find.text('05:00'), findsOneWidget);
+    expect(wins, [Win.focus]);
+
+    await tester.tap(find.text('Start'));
+    await tester.pump(const Duration(minutes: 5));
+    expect(find.text('25:00'), findsOneWidget);
+    expect(wins, [Win.focus]);
   });
 
   testWidgets('reset returns the timer to 25:00', (tester) async {

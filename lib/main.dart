@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -7,12 +8,16 @@ import 'package:material_ui/material_ui.dart';
 
 import 'auth_gate.dart';
 import 'firebase_options.dart'; // Make sure this file exists and is correctly configured
+import 'reminders.dart';
+import 'streak.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   runApp(const MyApp());
 }
+
+final _reminders = ReminderScheduler();
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
@@ -21,7 +26,7 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Flutter Demo',
+      title: 'MeApp',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
@@ -29,6 +34,7 @@ class MyApp extends StatelessWidget {
       home: AuthGate(
         auth: FirebaseAuth.instance,
         firestore: FirebaseFirestore.instance,
+        reminders: _reminders,
       ),
     );
   }
@@ -50,14 +56,16 @@ class MyHomePage extends StatefulWidget {
 
   /// The signed-in user whose tasks are shown.
   final String userId;
-  final VoidCallback onSignOut;
+
+  /// Called when a focus session ends or a task is completed, with the time.
+  final void Function(Win win, DateTime at) onWin;
 
   const MyHomePage({
     super.key,
-    this.title = 'Todo & Pomodoro App',
+    this.title = 'Focus',
     required this.firestore,
     required this.userId,
-    required this.onSignOut,
+    required this.onWin,
   });
 
   @override
@@ -90,6 +98,10 @@ class _MyHomePageState extends State<MyHomePage> {
   int _completedPomodoros = 0;
   bool _isRunning = false;
   bool _isBreak = false;
+
+  /// When the running countdown reaches zero. Counting from the clock keeps it
+  /// right while Android has the app paused in the background.
+  late DateTime _endsAt;
   Timer? _timer;
 
   @override
@@ -133,7 +145,9 @@ class _MyHomePageState extends State<MyHomePage> {
   }
 
   void _toggleTaskCompletion(DocumentSnapshot task) {
-    task.reference.update({'completed': !task['completed']});
+    final completed = !task['completed'];
+    task.reference.update({'completed': completed});
+    if (completed) widget.onWin(Win.task, clock.now());
   }
 
   void _deleteTask(DocumentSnapshot task) {
@@ -141,34 +155,38 @@ class _MyHomePageState extends State<MyHomePage> {
   }
 
   void _startTimer() {
-    if (!_isRunning) {
-      _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-        setState(() {
-          if (_currentTime > 0) {
-            _currentTime--;
-          } else {
-            _timer?.cancel();
-            _isRunning = false;
-            if (_isBreak) {
-              _isBreak = false;
-              _currentTime = _pomodoroDuration;
-            } else {
-              _isBreak = true;
-              _completedPomodoros++;
-              final isLongBreak =
-                  _completedPomodoros % _pomodorosPerLongBreak == 0;
-              _currentTime = isLongBreak
-                  ? _longBreakDuration
-                  : _shortBreakDuration;
-            }
-            // You can add notification triggers here for timer completion
-          }
-        });
-      });
+    if (_isRunning) return;
+    _endsAt = clock.now().add(Duration(seconds: _currentTime));
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    setState(() {
+      _isRunning = true;
+    });
+  }
+
+  void _tick() {
+    final left = _endsAt.difference(clock.now());
+    if (left > Duration.zero) {
       setState(() {
-        _isRunning = true;
+        _currentTime = (left.inMilliseconds / 1000).ceil();
       });
+      return;
     }
+    _timer?.cancel();
+    final finishedFocus = !_isBreak;
+    setState(() {
+      _isRunning = false;
+      if (_isBreak) {
+        _isBreak = false;
+        _currentTime = _pomodoroDuration;
+      } else {
+        _isBreak = true;
+        _completedPomodoros++;
+        final isLongBreak = _completedPomodoros % _pomodorosPerLongBreak == 0;
+        _currentTime = isLongBreak ? _longBreakDuration : _shortBreakDuration;
+      }
+    });
+    // The day it ended, which may be before the app was opened again.
+    if (finishedFocus) widget.onWin(Win.focus, _endsAt);
   }
 
   void _pauseTimer() {
@@ -200,13 +218,6 @@ class _MyHomePageState extends State<MyHomePage> {
       appBar: AppBar(
         backgroundColor: Theme.of(context).colorScheme.inversePrimary,
         title: Text(widget.title),
-        actions: [
-          IconButton(
-            onPressed: widget.onSignOut,
-            tooltip: 'Sign out',
-            icon: const Icon(Icons.logout),
-          ),
-        ],
       ),
       body: Column(
         children: [
